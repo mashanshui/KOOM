@@ -282,7 +282,7 @@ object OOMMonitor : LoopMonitor<OOMMonitorConfig>(), LifecycleEventObserver {
       })
   }
 
-  private fun dumpAndAnalysis() {
+  fun dumpAndAnalysis() {
     MonitorLog.i(TAG, "dumpAndAnalysis");
     runCatching {
       if (!OOMFileManager.isSpaceEnough()) {
