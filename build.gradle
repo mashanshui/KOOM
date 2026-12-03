@@ -74,3 +74,46 @@ allprojects {
 task clean(type: Delete) {
     delete rootProject.buildDir
 }
+
+// 仅聚合配置了 publication 的库模块，示例应用不参与发布。
+tasks.register('prepareCentralPublication') {
+    group = 'publishing'
+    description = '构建并签名所有库，将待发布产物写入 build/central-staging'
+}
+tasks.register('uploadAllLibrariesToCentral') {
+    group = 'publishing'
+    description = '上传所有库到 Central 兼容服务，随后仍需提交到 Portal'
+}
+tasks.register('bundleCentralPublication', Zip) {
+    group = 'publishing'
+    description = '将本次全部签名产物打包为原生 Portal bundle'
+    dependsOn tasks.named('prepareCentralPublication')
+    archiveFileName.set("koom-central-${VERSION_NAME}.zip")
+    destinationDirectory.set(layout.buildDirectory.dir('distributions'))
+}
+tasks.register('uploadCentralBundleToPortal', Exec) {
+    group = 'publishing'
+    description = '通过原生 Portal API 提交全部库的自动发布 bundle，并记录 deployment ID'
+    dependsOn tasks.named('bundleCentralPublication')
+    commandLine 'python3', rootProject.file('scripts/central-portal.py').absolutePath,
+        '--bundle', layout.buildDirectory.file("distributions/koom-central-${VERSION_NAME}.zip").get().asFile.absolutePath
+}
+gradle.projectsEvaluated {
+    subprojects.findAll { it.plugins.hasPlugin('maven-publish') }.each { library ->
+        tasks.named('prepareCentralPublication') {
+            dependsOn library.tasks.named('checkCentralConfiguration')
+            dependsOn library.tasks.withType(PublishToMavenRepository).matching { it.repository.name == 'CentralStaging' }
+        }
+        tasks.named('uploadAllLibrariesToCentral') {
+            dependsOn library.tasks.withType(PublishToMavenRepository).matching { it.repository.name == 'Central' }
+        }
+        tasks.named('bundleCentralPublication') {
+            // 按真实 publication 选择目录，避免混入历史产物或 Maven metadata。
+            library.publishing.publications.each { publication ->
+                from(layout.buildDirectory.dir('central-staging')) {
+                    include "${publication.groupId.replace('.', '/')}/${publication.artifactId}/${publication.version}/**"
+                }
+            }
+        }
+    }
+}

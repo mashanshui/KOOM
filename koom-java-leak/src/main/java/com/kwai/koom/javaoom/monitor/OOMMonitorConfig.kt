@@ -40,7 +40,9 @@ class OOMMonitorConfig(
     val enableHprofDumpAnalysis: Boolean,
 
     val hprofUploader: OOMHprofUploader?,
-    val reportUploader: OOMReportUploader?
+    val reportUploader: OOMReportUploader?,
+    /** 可选的 Activity 弱引用重检配置。 */
+    val activityLeakConfig: ActivityLeakConfig
 ) : MonitorConfig<OOMMonitor>() {
 
   class Builder : MonitorConfig.Builder<OOMMonitorConfig> {
@@ -80,6 +82,8 @@ class OOMMonitorConfig(
 
     private var mHprofUploader: OOMHprofUploader? = null
     private var mReportUploader: OOMReportUploader? = null
+    /** 独立 KOOM 接入默认不启用 Activity 弱引用检测。 */
+    private var mActivityLeakConfig = ActivityLeakConfig()
 
     fun setAnalysisMaxTimesPerVersion(analysisMaxTimesPerVersion: Int) = apply {
       mAnalysisMaxTimesPerVersion = analysisMaxTimesPerVersion
@@ -143,6 +147,11 @@ class OOMMonitorConfig(
       mReportUploader = reportUploader
     }
 
+    /** 设置 Activity 检测及其重检参数。 */
+    fun setActivityLeakConfig(config: ActivityLeakConfig) = apply {
+      mActivityLeakConfig = config
+    }
+
     override fun build() = OOMMonitorConfig(
         analysisMaxTimesPerVersion = mAnalysisMaxTimesPerVersion,
         analysisPeriodPerVersion = mAnalysisPeriodPerVersion,
@@ -159,7 +168,8 @@ class OOMMonitorConfig(
         forceDumpJavaHeapDeltaThreshold = mForceDumpJavaHeapDeltaThreshold,
 
         hprofUploader = mHprofUploader,
-        reportUploader = mReportUploader
+        reportUploader = mReportUploader,
+        activityLeakConfig = mActivityLeakConfig
     )
   }
 }

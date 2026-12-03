@@ -30,7 +30,7 @@ repositories {
 - 项目 app/build.gradle 中增加依赖
 ```groovy
 dependencies {
-  implementation "com.kuaishou.koom:koom-java-leak:${latest_version}"
+  implementation "io.github.mashanshui:koom-java-leak:${latest_version}"
 }
 ```
 

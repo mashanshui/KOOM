@@ -1,0 +1,92 @@
+// 保留全局 Gradle 配置；本机覆盖文件不得提交到版本库。
+def localProperties = new Properties()
+def localFile = rootProject.file('.gradle/gradle.properties')
+if (localFile.isFile()) localFile.withInputStream { localProperties.load(it) }
+
+def credentialPair = null
+def propertyPairs = [
+    ['mavenCentralUsername', 'mavenCentralPassword'],
+    ['centralUsername', 'centralPassword']
+]
+// Token 用户名和密码必须来自同一来源、同一对键，禁止逐字段拼接。
+for (source in [localProperties, project.properties]) {
+    for (keys in propertyPairs) {
+        if (source[keys[0]] && source[keys[1]]) {
+            credentialPair = [source[keys[0]], source[keys[1]]]
+            break
+        }
+    }
+    if (credentialPair != null) break
+}
+if (credentialPair == null) {
+    for (keys in [['CENTRAL_TOKEN_USERNAME', 'CENTRAL_TOKEN_PASSWORD'], ['MAVEN_CENTRAL_USERNAME', 'MAVEN_CENTRAL_PASSWORD']]) {
+        if (System.getenv(keys[0]) && System.getenv(keys[1])) {
+            credentialPair = [System.getenv(keys[0]), System.getenv(keys[1])]
+            break
+        }
+    }
+}
+['signing.keyId', 'signing.password', 'signing.secretKeyRingFile'].each { key ->
+    def value = localProperties.getProperty(key) ?: project.findProperty(key)
+    if (value) ext[key] = value
+}
+
+ext.configureCentralPom = { pom ->
+    pom.name = project.name
+    pom.description = "KOOM 性能监控库：${project.name}"
+    // 个人发布仍保留真实上游源码、作者及许可证信息。
+    pom.url = POM_URL
+    pom.licenses { license { name = POM_LICENCE_NAME; url = POM_LICENCE_URL } }
+    pom.developers { developer { id = POM_DEVELOPER_ID; name = POM_DEVELOPER_NAME } }
+    pom.scm {
+        connection = POM_SCM_CONNECTION
+        developerConnection = POM_SCM_DEV_CONNECTION
+        url = POM_SCM_URL
+    }
+}
+
+tasks.register('javadocJar', Jar) {
+    archiveClassifier.set('javadoc')
+    // 提供文档入口；未生成逐类 API 文档，不发布空归档。
+    from(rootProject.file('docs/maven-central')) { include 'index.html' }
+}
+
+publishing.repositories {
+    maven {
+        name = 'Central'
+        url = VERSION_NAME.endsWith('SNAPSHOT')
+            ? 'https://central.sonatype.com/repository/maven-snapshots/'
+            : 'https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/'
+        credentials {
+            username = credentialPair?.getAt(0)
+            password = credentialPair?.getAt(1)
+        }
+    }
+    // 发布前生成与远端相同的签名产物及校验和，便于验收。
+    maven {
+        name = 'CentralStaging'
+        url = rootProject.layout.buildDirectory.dir('central-staging')
+    }
+}
+
+tasks.withType(PublishToMavenRepository).configureEach {
+    doFirst {
+        if (repository.name == 'Central' && credentialPair == null) {
+            throw new GradleException('未配置同一来源的完整 Central Token 用户名和密码')
+        }
+    }
+}
+
+tasks.register('checkCentralConfiguration') {
+    doLast {
+        def keyFile = project.findProperty('signing.secretKeyRingFile')
+        if (!credentialPair) throw new GradleException('Central Token 配置不完整')
+        if (!project.findProperty('signing.keyId') || !project.findProperty('signing.password')) {
+            throw new GradleException('签名配置不完整')
+        }
+        if (!keyFile || !new File(keyFile.toString()).isAbsolute() || !new File(keyFile.toString()).canRead()) {
+            throw new GradleException('签名私钥必须使用可读的绝对路径')
+        }
+        logger.lifecycle("${project.path}：Central Token 完整，签名配置完整且私钥可读")
+    }
+}

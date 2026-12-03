@@ -1,0 +1,19 @@
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        // 发布坐标只从指定仓库解析，避免 Maven Local 或缓存来源掩盖 POM 错误。
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = 'KoomPublication'
+                    url = providers.gradleProperty('koom.repo').getOrElse('https://repo.maven.apache.org/maven2/')
+                }
+            }
+            filter { includeGroup('io.github.mashanshui') }
+        }
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = 'koom-published-api-consumer'
+include ':app'

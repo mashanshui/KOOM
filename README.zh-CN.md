@@ -1,4 +1,7 @@
 # KOOM——高性能线上内存监控方案
+
+当前个人发布坐标为 `io.github.mashanshui`，版本 `2.2.4`；完整模块清单和发布流程见[中文发布说明](docs/maven-central/发布说明.md)。
+
 KOOM(Kwai OOM, Kill OOM)是快手性能优化团队在处理移动端OOM问题的过程中沉淀出的一套完整解决方案。
 
 随着移动端业务逻辑日益复杂，4K编解码、AR魔表等高内存需求场景的逐渐普及，OOM问题已成为快手客户端稳定性治理的头号顽疾。在日常版本迭代过程中，间或会发生OOM激增，而线上环境非常复杂，仅AB实验就有上千种，事前预防以及事后还原都无法做到，因此急需高性能的线上内存监控方案。
@@ -10,6 +13,7 @@ KOOM(Kwai OOM, Kill OOM)是快手性能优化团队在处理移动端OOM问题�
 ### Java Heap 泄漏监控
 - `koom-java-leak` 模块用于 Java Heap 泄漏监控：它利用 Copy-on-write 机制 fork 子进程 dump Java Heap，解决了 
   dump 过程中 app 长时间冻结的问题，详情参考 [这里](./koom-java-leak/README.zh-CN.md)
+- Activity 弱引用检测及成功报告回调的接入方式见 [Activity 泄漏检测接入](./docs/Activity泄漏检测接入.md)。
 ### Native Heap 泄漏监控
 - `koom-native-leak` 模块用于 Native Heap 泄漏监控：它利用 [Tracing garbage collection](https://en.wikipedia.org/wiki/Tracing_garbage_collection) 
 机制分析整个 Native Heap，直接输出泄漏内存信息「大小、分配堆栈等』；极大的降低了业务同学分析、解决内存泄漏的成本。详情可以参考 [这里](./koom-native-leak/README.zh-CN.md)
@@ -23,12 +27,12 @@ KOOM(Kwai OOM, Kill OOM)是快手性能优化团队在处理移动端OOM问题�
 dependencies {
   // shared模式，多个模块共享同一个libc++_shared.so，包体较小，但当多个模块依赖的STL版本不同时，最终编译会发生冲突。
   // 例如, 可能会遇到 "dlopen failed: cannot locate symbol "__emutls_get_address" referenced by" 错误.
-  implementation "com.kuaishou.koom:koom-java-leak:${latest_version}"
+  implementation "io.github.mashanshui:koom-java-leak:${latest_version}"
   // or static模式，包体较大，无编译和运行时问题。
-  implementation "com.kuaishou.koom:koom-java-leak-static:${latest_version}"
+  implementation "io.github.mashanshui:koom-java-leak-static:${latest_version}"
   // 如果依赖多个模块，shared和static模式不能混用，如下写法是错误的，切记！
-  implementation "com.kuaishou.koom:koom-java-leak-static:${latest_version}"
-  implementation "com.kuaishou.koom:koom-monitor-base:${latest_version}"
+  implementation "io.github.mashanshui:koom-java-leak-static:${latest_version}"
+  implementation "io.github.mashanshui:koom-monitor-base:${latest_version}"
 }
 ```
 - 介绍一种解决shared模式冲突的办法，项目根目录 build.gradle 中增加pickFirst：

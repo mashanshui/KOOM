@@ -23,8 +23,8 @@ repositories {
 - Add dependency in project app/build.gradle
 ```groovy
 dependencies {
-    implementation "com.kuaishou.koom:koom-thread-leak:${latest_version}"
-    implementation "com.kuaishou.koom:xhook:${latest_version}"
+    implementation "io.github.mashanshui:koom-thread-leak:${latest_version}"
+    implementation "io.github.mashanshui:xhook:${latest_version}"
 }
 ```
 ## use

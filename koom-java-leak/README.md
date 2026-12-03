@@ -31,7 +31,7 @@ repositories {
 - Add dependency in project app/build.gradle
 ```groovy
 dependencies {
-    implementation "com.kuaishou.koom:koom-java-leak:${latest_version}"
+    implementation "io.github.mashanshui:koom-java-leak:${latest_version}"
 }
 ```
 

@@ -74,12 +74,20 @@ android {
 }
 
 dependencies {
+    // 弱引用状态机和转储协调逻辑使用 JVM 单元测试验证。
+    testImplementation deps.junit
+    // 设备测试验证 HandlerThread、生命周期调用及停止行为。
+    androidTestImplementation deps.androidx.test.ext
+    androidTestImplementation deps.androidx.test.runner
+    androidTestImplementation deps.androidx.test.core
     implementation deps.gson
     implementation deps.androidx.appcompat
     implementation deps.androidx.constraintlayout
     implementation deps.material
     implementation deps.kotlin.stdlib
-    implementation project(path: ':koom-monitor-base')
+    // 公开父类、配置接口及 Lifecycle 接口必须对使用方编译可见。
+    api project(path: ':koom-monitor-base')
+    api 'androidx.lifecycle:lifecycle-common:2.3.1'
     implementation project(path: ':koom-common:third-party:xhook')
     implementation project(path: ':koom-common:kwai-android-base')
     api project(path: ':koom-fast-dump')

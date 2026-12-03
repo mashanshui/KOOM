@@ -1,6 +1,9 @@
 [![license](https://img.shields.io/badge/license-Apache--2.0-brightgreen.svg)](https://github.com/KwaiAppTeam/KOOM/blob/master/LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android-brightgreen.svg)](https://github.com/KwaiAppTeam/KOOM/wiki/home)
 # KOOM
+
+当前个人发布坐标为 `io.github.mashanshui`，版本 `2.2.4`；完整模块清单和发布流程见[中文发布说明](docs/maven-central/发布说明.md)。
+
 An OOM killer on mobile platform by Kwai. 
 
 中文版本请参看[这里](README.zh-CN.md)
@@ -37,14 +40,14 @@ dependencies {
   // size is small, but when multiple modules depend on different STL versions, the final 
   // compilation will conflict. For example, you might get "dlopen failed: cannot locate symbol
   // "__emutls_get_address" referenced by" errors.
-  implementation "com.kuaishou.koom:koom-java-leak:${latest_version}"
+  implementation "io.github.mashanshui:koom-java-leak:${latest_version}"
   // Or in static mode, each module has its own STL, the package size is large, and there are no 
   // compilation and runtime problems.
-  implementation "com.kuaishou.koom:koom-java-leak-static:${latest_version}"
+  implementation "io.github.mashanshui:koom-java-leak-static:${latest_version}"
   // If you depend on multiple modules, the shared and static modes cannot be mixed. 
   // The following way is wrong, remember!
-  implementation "com.kuaishou.koom:koom-java-leak-static:${latest_version}"
-  implementation "com.kuaishou.koom:koom-monitor-base:${latest_version}"
+  implementation "io.github.mashanshui:koom-java-leak-static:${latest_version}"
+  implementation "io.github.mashanshui:koom-monitor-base:${latest_version}"
 }
 ```
 - Introduce a way to resolve the conflict of shared mode, add `pickFirst` in the project root 

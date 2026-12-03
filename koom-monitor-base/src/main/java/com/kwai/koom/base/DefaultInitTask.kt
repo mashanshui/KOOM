@@ -22,8 +22,25 @@ import android.app.Application
 import android.os.Build
 
 object DefaultInitTask : InitTask {
+  /** 显式初始化默认配置。 */
   override fun init(application: Application) {
-    val config = CommonConfig.Builder()
+    MonitorManager.initCommonConfig(defaultConfig(application))
+      .apply { onApplicationCreate() }
+    MonitorLog.i("DefaultInitTask", "default common configuration initialized")
+  }
+
+  /** 初始化缺失的配置和生命周期观察者，保留已有宿主的公共配置。 */
+  @JvmStatic
+  fun ensureInitialized(application: Application) {
+    /** 标识本次是否安装了默认配置。 */
+    val created = MonitorManager.initCommonConfigIfAbsent(defaultConfig(application))
+    MonitorManager.onApplicationCreate()
+    MonitorLog.i("DefaultInitTask", if (created) "default common configuration initialized"
+      else "existing common configuration retained")
+  }
+
+  /** 创建默认配置；只在需要安装时才交给管理器。 */
+  private fun defaultConfig(application: Application): CommonConfig = CommonConfig.Builder()
       .setApplication(application) // Set application
       .setVersionNameInvoker { "1.0.0" } // Set version name, java leak feature use it
       .setSdkVersionMatch(
@@ -31,8 +48,4 @@ object DefaultInitTask : InitTask {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP
       )  // Set if current sdk version is supported
       .build()
-
-    MonitorManager.initCommonConfig(config)
-      .apply { onApplicationCreate() }
-  }
 }

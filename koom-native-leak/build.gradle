@@ -78,7 +78,8 @@ dependencies {
     testImplementation deps.junit
     androidTestImplementation deps.androidx.test.ext
     androidTestImplementation deps.androidx.test.espresso
-    implementation project(path: ':koom-monitor-base')
+    // LeakMonitor 和配置 Builder 的公开父类来自基础模块。
+    api project(path: ':koom-monitor-base')
     implementation project(path: ':koom-common:kwai-android-base')
 }
 

@@ -32,7 +32,7 @@ repositories {
 - Add dependency in project app/build.gradle
 ```groovy
 dependencies {
-    implementation "com.kuaishou.koom:koom-fast-dump:${latest_version}"
+    implementation "io.github.mashanshui:koom-fast-dump:${latest_version}"
 }
 ```
 

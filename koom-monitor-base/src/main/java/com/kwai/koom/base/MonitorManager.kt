@@ -30,12 +30,34 @@ import java.util.concurrent.ConcurrentHashMap
 object MonitorManager {
   internal val MONITOR_MAP = ConcurrentHashMap<Class<*>, Monitor<*>>()
 
-  internal lateinit var commonConfig: CommonConfig
+  /** 当前进程已安装的公共配置。 */
+  @Volatile internal lateinit var commonConfig: CommonConfig
 
+  /** 公共生命周期回调是否已经注册。 */
+  private var applicationExtensionRegistered = false
+  /** 监控统计观察者是否已经注册。 */
+  private var monitorEventObserverRegistered = false
+
+  /** 显式初始化公共配置；沿用原有调用方设置配置的行为。 */
+  @Synchronized
   @JvmStatic
   fun initCommonConfig(commonConfig: CommonConfig) = apply {
     this.commonConfig = commonConfig
   }
+
+  /** 仅在尚无公共配置时安装默认值，不能覆盖其他宿主的配置。 */
+  @Synchronized
+  @JvmStatic
+  fun initCommonConfigIfAbsent(commonConfig: CommonConfig): Boolean {
+    if (this::commonConfig.isInitialized) return false
+    this.commonConfig = commonConfig
+    return true
+  }
+
+  /** 判断当前进程是否已有公共配置。 */
+  @Synchronized
+  @JvmStatic
+  fun isCommonConfigInitialized(): Boolean = this::commonConfig.isInitialized
 
   @JvmStatic
   fun <M : MonitorConfig<*>> addMonitorConfig(config: M) = apply {
@@ -82,11 +104,20 @@ object MonitorManager {
     return MONITOR_MAP[clazz] != null
   }
 
+  /** 确保公共生命周期观察者只注册一次，失败时允许补做未完成的部分。 */
+  @Synchronized
   @JvmStatic
   fun onApplicationCreate() {
-    registerApplicationExtension()
-
-    registerMonitorEventObserver()
+    if (!applicationExtensionRegistered) {
+      registerApplicationExtension()
+      applicationExtensionRegistered = true
+      MonitorLog.i("MonitorManager", "application lifecycle extension registered")
+    }
+    if (!monitorEventObserverRegistered) {
+      registerMonitorEventObserver()
+      monitorEventObserverRegistered = true
+      MonitorLog.i("MonitorManager", "monitor event observer registered")
+    }
   }
 
   private fun registerMonitorEventObserver() {

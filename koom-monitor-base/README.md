@@ -13,7 +13,7 @@ repositories {
 - Add dependency in project app/build.gradle
 ```groovy
 dependencies {
-    implementation "com.kuaishou.koom:koom-monitor-base:${latest_version}"
+    implementation "io.github.mashanshui:koom-monitor-base:${latest_version}"
 }
 ```
 ## Setup code

@@ -34,6 +34,7 @@ import com.kwai.koom.javaoom.monitor.analysis.AnalysisReceiver
 import com.kwai.koom.javaoom.monitor.analysis.HeapAnalysisService
 import com.kwai.koom.javaoom.monitor.tracker.*
 import com.kwai.koom.javaoom.monitor.tracker.model.SystemInfo
+import java.io.Closeable
 import java.io.File
 import java.util.*
 
@@ -44,20 +45,31 @@ object OOMMonitor : LoopMonitor<OOMMonitorConfig>(), LifecycleEventObserver {
     HeapOOMTracker(), ThreadOOMTracker(), FdOOMTracker(),
     PhysicalMemoryOOMTracker(), FastHugeMemoryOOMTracker()
   )
-  private val mTrackReasons = mutableListOf<String>()
+  /** 竞争进程转储额度并固定分析任务的报告接收方。 */
+  private val mDumpCoordinator = DumpRequestCoordinator()
 
   private var mMonitorInitTime = 0L
 
   private var mForegroundPendingRunnables = mutableListOf<Runnable>()
+
+  /** 保护后台追加与前台取出待分析任务。 */
+  private val mPendingAnalysisLock = Any()
+
+  /** 本次宿主是否仍要求监控运行。 */
+  @Volatile
+  private var mMonitorRequested = false
+
+  /** 本次监控拥有的 Activity 弱引用检测器。 */
+  private var mActivityLeakWatcher: ActivityLeakWatcher? = null
+
+  /** 每次新启动递增，防止旧句柄停止后续宿主启动的监控。 */
+  private var mStartGeneration = 0L
 
   @Volatile
   private var mIsLoopStarted = false
 
   @Volatile
   private var mIsLoopPendingStart = false
-
-  @Volatile
-  private var mHasDumped = false // Only trigger one time in process running lifecycle.
 
   @Volatile
   private var mHasProcessOldHprof = false // Only trigger one time in process running lifecycle.
@@ -77,6 +89,8 @@ object OOMMonitor : LoopMonitor<OOMMonitorConfig>(), LifecycleEventObserver {
     getApplication().registerProcessLifecycleObserver(this)
   }
 
+  /** 启动宿主请求的监控，Activity 检测与 OOM 循环分别管理。 */
+  @Synchronized
   override fun startLoop(clearQueue: Boolean, postAtFront: Boolean, delayMillis: Long) {
     throwIfNotInitialized { return }
 
@@ -84,17 +98,33 @@ object OOMMonitor : LoopMonitor<OOMMonitorConfig>(), LifecycleEventObserver {
       return
     }
 
-    MonitorLog.i(TAG, "startLoop()")
-
-    if (mIsLoopStarted) {
+    if (!sdkVersionMatch()) {
+      MonitorLog.i(TAG, "monitor not started because the SDK version is unsupported")
       return
     }
-    mIsLoopStarted = true
 
-    super.startLoop(clearQueue, postAtFront, delayMillis)
-    getLoopHandler().postDelayed({ async { processOldHprofFile() } }, delayMillis)
+    if (mMonitorRequested) return
+    mMonitorRequested = true
+    try {
+      if (monitorConfig.activityLeakConfig.enabled) {
+        mActivityLeakWatcher = ActivityLeakWatcher(
+          getApplication(), monitorConfig.activityLeakConfig,
+          onLeakDetected = { requestDump(ACTIVITY_RETAINED_REASON) }
+        )
+      }
+      startOomLoop(clearQueue, postAtFront, delayMillis)
+      mStartGeneration++
+      MonitorLog.i(TAG, "monitor started activity=${monitorConfig.activityLeakConfig.enabled}")
+    } catch (throwable: Throwable) {
+      mMonitorRequested = false
+      mActivityLeakWatcher?.close()
+      mActivityLeakWatcher = null
+      throw throwable
+    }
   }
 
+  /** 宿主显式停止时同时释放本次 Activity 检测，不重置进程转储额度。 */
+  @Synchronized
   override fun stopLoop() {
     throwIfNotInitialized { return }
 
@@ -102,11 +132,56 @@ object OOMMonitor : LoopMonitor<OOMMonitorConfig>(), LifecycleEventObserver {
       return
     }
 
+    mMonitorRequested = false
+    mIsLoopPendingStart = false
+    pauseOomLoop()
+    mActivityLeakWatcher?.close()
+    mActivityLeakWatcher = null
+    MonitorLog.i(TAG, "monitor stopped")
+  }
+
+  /** 只启动 OOM 采样，供前台恢复使用。 */
+  private fun startOomLoop(clearQueue: Boolean, postAtFront: Boolean, delayMillis: Long) {
+    if (mIsLoopStarted) return
+    mIsLoopStarted = true
+    super.startLoop(clearQueue, postAtFront, delayMillis)
+    getLoopHandler().postDelayed({
+      if (mMonitorRequested) async { processOldHprofFile() }
+    }, delayMillis)
+  }
+
+  /** 只暂停 OOM 采样，不能关闭后台仍需运行的 Activity 检测。 */
+  private fun pauseOomLoop() {
     super.stopLoop()
-
-    MonitorLog.i(TAG, "stopLoop()")
-
     mIsLoopStarted = false
+  }
+
+  /** 独占绑定成功报告接收方，不能覆盖已有会话。 */
+  fun bindReportUploader(receiver: OOMReportUploader): Closeable = mDumpCoordinator.bind(receiver)
+
+  /** 绑定回调并启动本次监控；句柄关闭时只停止本次拥有的监控。 */
+  @Synchronized
+  fun startOwnedLoop(receiver: OOMReportUploader, delayMillis: Long): Closeable {
+    check(isInitialized && isMainProcess()) { "monitor is not initialized in the main process" }
+    check(sdkVersionMatch()) { "monitor is not supported on this SDK version" }
+    check(!mMonitorRequested) { "monitor is already owned by another session" }
+    check(monitorConfig.activityLeakConfig.enabled) { "activity leak detection is not enabled" }
+    val binding = checkNotNull(mDumpCoordinator.bindIfAbsent(receiver)) {
+      "report receiver is already owned by another session"
+    }
+    try {
+      startLoop(true, false, delayMillis)
+    } catch (throwable: Throwable) {
+      binding.close()
+      throw throwable
+    }
+    val generation = mStartGeneration
+    return Closeable {
+      binding.close()
+      synchronized(this) {
+        if (mMonitorRequested && mStartGeneration == generation) stopLoop()
+      }
+    }
   }
 
   override fun call(): LoopState {
@@ -114,7 +189,7 @@ object OOMMonitor : LoopMonitor<OOMMonitorConfig>(), LifecycleEventObserver {
       return LoopState.Terminate
     }
 
-    if (mHasDumped) {
+    if (mDumpCoordinator.hasDumped()) {
       return LoopState.Terminate
     }
 
@@ -154,23 +229,22 @@ object OOMMonitor : LoopMonitor<OOMMonitorConfig>(), LifecycleEventObserver {
   }
 
   private fun trackOOM(): LoopState {
-    SystemInfo.refresh()
-
-    mTrackReasons.clear()
-    for (oomTracker in mOOMTrackers) {
-      if (oomTracker.track()) {
-        mTrackReasons.add(oomTracker.reason())
+    val trackReasons = synchronized(SystemInfo) {
+      SystemInfo.refresh()
+      mutableListOf<String>().also { reasons ->
+        for (oomTracker in mOOMTrackers) {
+          if (oomTracker.track()) reasons.add(oomTracker.reason())
+        }
       }
     }
 
-    if (mTrackReasons.isNotEmpty() && monitorConfig.enableHprofDumpAnalysis) {
+    if (trackReasons.isNotEmpty() && monitorConfig.enableHprofDumpAnalysis) {
       if (isExceedAnalysisPeriod() || isExceedAnalysisTimes()) {
         MonitorLog.e(TAG, "Triggered, but exceed analysis times or period!")
       } else {
-        async {
-          MonitorLog.i(TAG, "mTrackReasons:${mTrackReasons}")
-          dumpAndAnalysis()
-        }
+        // 进入异步任务前固定本次原因，避免被其他采样覆盖。
+        val reason = trackReasons.joinToString()
+        async { requestDump(reason) }
       }
 
       return LoopState.Terminate
@@ -204,7 +278,7 @@ object OOMMonitor : LoopMonitor<OOMMonitorConfig>(), LifecycleEventObserver {
         if (!jsonFile.exists()) {
           MonitorLog.i(TAG, "create json file and then start service")
           jsonFile.createNewFile()
-          startAnalysisService(file, jsonFile, "reanalysis")
+          startAnalysisService(file, jsonFile, "reanalysis", mDumpCoordinator.snapshot(monitorConfig.reportUploader))
         } else {
           MonitorLog.i(
             TAG,
@@ -228,7 +302,8 @@ object OOMMonitor : LoopMonitor<OOMMonitorConfig>(), LifecycleEventObserver {
   private fun startAnalysisService(
     hprofFile: File,
     jsonFile: File,
-    reason: String
+    reason: String,
+    delivery: DumpRequestCoordinator.ReportDelivery
   ) {
     if (hprofFile.length() == 0L) {
       hprofFile.delete()
@@ -236,16 +311,14 @@ object OOMMonitor : LoopMonitor<OOMMonitorConfig>(), LifecycleEventObserver {
       return
     }
 
-    if (!getApplication().isForeground) {
-      MonitorLog.e(TAG, "try startAnalysisService, but not foreground")
-      mForegroundPendingRunnables.add(Runnable {
-        startAnalysisService(
-          hprofFile,
-          jsonFile,
-          reason
-        )
-      })
-      return
+    synchronized(mPendingAnalysisLock) {
+      if (!getApplication().isForeground) {
+        MonitorLog.i(TAG, "analysis deferred until foreground")
+        mForegroundPendingRunnables.add(Runnable {
+          startAnalysisService(hprofFile, jsonFile, reason, delivery)
+        })
+        return
+      }
     }
 
     OOMPreferenceManager.increaseAnalysisTimes()
@@ -276,23 +349,44 @@ object OOMMonitor : LoopMonitor<OOMMonitorConfig>(), LifecycleEventObserver {
 
           MonitorLogger.addExceptionEvent(content, Logger.ExceptionType.OOM_STACKS)
 
-          monitorConfig.reportUploader?.upload(jsonFile, content)
+          delivery.deliver(jsonFile, content)
           monitorConfig.hprofUploader?.upload(hprofFile, OOMHprofUploader.HprofType.ORIGIN)
         }
       })
   }
 
+  /** 供独立 KOOM 宿主手动申请转储，仍遵守全局开关和进程额度。 */
   fun dumpAndAnalysis() {
-    MonitorLog.i(TAG, "dumpAndAnalysis");
+    requestDump("")
+  }
+
+  /** 统一受理 OOM、Activity 与手动路径，并携带获准时的原因和接收方。 */
+  private fun requestDump(reason: String) {
+    MonitorLog.i(TAG, "dump requested reason=$reason")
     runCatching {
-      if (!OOMFileManager.isSpaceEnough()) {
+      if (!sdkVersionMatch()) {
+        MonitorLog.i(TAG, "dump skipped because the SDK version is unsupported")
+        return@runCatching
+      }
+      if (!monitorConfig.enableHprofDumpAnalysis) {
+        MonitorLog.i(TAG, "dump skipped because analysis is disabled")
+        return@runCatching
+      }
+      val hasSpace = OOMFileManager.isSpaceEnough()
+      if (!hasSpace) {
         MonitorLog.e(TAG, "available space not enough", true)
         return@runCatching
       }
-      if (mHasDumped) {
-        return
+      val request = mDumpCoordinator.accept(reason, true, hasSpace, monitorConfig.reportUploader)
+      if (request == null) {
+        MonitorLog.i(TAG, "dump skipped because process quota is consumed")
+        return@runCatching
       }
-      mHasDumped = true
+
+      if (reason == ACTIVITY_RETAINED_REASON) {
+        // Activity 可能早于第一次 OOM 采样触发，需要先准备报告中的运行时数据。
+        synchronized(SystemInfo) { SystemInfo.refresh() }
+      }
 
       val date = Date()
 
@@ -313,7 +407,7 @@ object OOMMonitor : LoopMonitor<OOMMonitorConfig>(), LifecycleEventObserver {
       Thread.sleep(1000) // make sure file synced to disk.
       MonitorLog.i(TAG, "start hprof analysis")
 
-      startAnalysisService(hprofFile, jsonFile, mTrackReasons.joinToString())
+      startAnalysisService(hprofFile, jsonFile, request.reason, request.delivery)
     }.onFailure {
       it.printStackTrace()
 
@@ -321,23 +415,31 @@ object OOMMonitor : LoopMonitor<OOMMonitorConfig>(), LifecycleEventObserver {
     }
   }
 
+  /** 根据进程前后台状态暂停或恢复 OOM 采样，不影响 Activity 检测。 */
+  @Synchronized
   override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {
     when (event) {
       Lifecycle.Event.ON_START -> {
-        if (!mHasDumped && mIsLoopPendingStart) {
+        if (mMonitorRequested && !mDumpCoordinator.hasDumped() && mIsLoopPendingStart) {
           MonitorLog.i(TAG, "foreground")
-          startLoop()
+          startOomLoop(true, false, 0L)
+          mIsLoopPendingStart = false
         }
 
-        mForegroundPendingRunnables.forEach { it.run() }
-        mForegroundPendingRunnables.clear()
+        val pending = synchronized(mPendingAnalysisLock) {
+          mForegroundPendingRunnables.toList().also { mForegroundPendingRunnables.clear() }
+        }
+        pending.forEach { it.run() }
       }
       Lifecycle.Event.ON_STOP -> {
-        mIsLoopPendingStart = mIsLoopStarted
+        mIsLoopPendingStart = mMonitorRequested && mIsLoopStarted
         MonitorLog.i(TAG, "background")
-        stopLoop()
+        pauseOomLoop()
       }
       else -> Unit
     }
   }
+
+  /** Activity 触发的报告原因。 */
+  private const val ACTIVITY_RETAINED_REASON = "activity_retained"
 }

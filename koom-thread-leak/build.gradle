@@ -71,7 +71,8 @@ dependencies {
     implementation deps.androidx.appcompat
     implementation deps.androidx.constraintlayout
     implementation deps.material
-    implementation project(path: ':koom-monitor-base')
+    // ThreadMonitor 和配置 Builder 的公开父类来自基础模块。
+    api project(path: ':koom-monitor-base')
     implementation project(path: ':koom-common:kwai-android-base')
     implementation project(path: ':koom-common:kwai-unwind')
     implementation deps.kotlin.stdlib
